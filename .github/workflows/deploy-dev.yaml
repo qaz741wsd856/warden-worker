@@ -16,9 +16,9 @@ jobs:
       WORKER_BUILD_VERSION: "0.8.5"
       WRANGLER_VERSION: "4.82.1"
       # Web Vault frontend (bw_web_builds) version tag (default pinned; override via GitHub Actions Variables)
-      # - Set repository variable BW_WEB_VERSION_DEV (e.g. v2026.6.4) to override
+      # - Set repository variable BW_WEB_VERSION_DEV (e.g. v2026.11.0) to override
       # - Set to "latest" to follow the latest bw_web_builds release
-      BW_WEB_VERSION: ${{ vars.BW_WEB_VERSION_DEV || 'v2026.6.4' }}
+      BW_WEB_VERSION: ${{ vars.BW_WEB_VERSION_DEV || 'v2026.11.0' }}
 
       # Required for wrangler
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -86,10 +86,6 @@ jobs:
 
           echo "✅ Frontend files extracted to ./public/web-vault"
           ls -la public/web-vault/ | head -20
-
-      - name: Apply web vault overrides (vaultwarden.css)
-        run: |
-          mkdir -p public/web-vault/css/ && cp public/css/vaultwarden.css public/web-vault/css/
 
       - name: Replace D1_DATABASE_ID_DEV in wrangler.toml
         run: sed -i "s/\${D1_DATABASE_ID_DEV}/${{ secrets.D1_DATABASE_ID_DEV }}/g" wrangler.toml

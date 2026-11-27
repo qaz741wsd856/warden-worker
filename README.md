@@ -21,6 +21,7 @@ Warden aims to solve this problem by leveraging the Cloudflare Workers ecosystem
 * **Live Sync & Push Notifications:** Real-time vault updates via WebSocket and mobile push.
 * **TOTP Support:** Store and generate Time-based One-Time Passwords.
 * **Bitwarden Compatible:** Works with official Bitwarden clients.
+* **Windows Native Passkey Provider:** Advertises `windows-native-credential-sync` to compatible Bitwarden Desktop Microsoft Store (AppX) builds. Windows registration and Passkey operations are handled by the desktop client; Warden stores and syncs the encrypted vault data.
 * **Free to Host:** Runs on Cloudflare's free tier.
 * **Low Maintenance:** Deploy it once and forget about it.
 * **Secure:** Your encrypted data lives in your Cloudflare D1 database.
@@ -86,7 +87,9 @@ It's highly recommended to deploy your own instance since the demo can hit the r
 
 ## Frontend (Web Vault)
 
-The frontend is bundled with the Worker using [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/). The GitHub Actions workflows download a **pinned** [bw_web_builds](https://github.com/dani-garcia/bw_web_builds) (Vaultwarden web vault) release (default: `v2026.6.4`) and deploy it together with the backend. You can override it via GitHub Actions Variables (`BW_WEB_VERSION` for prod, `BW_WEB_VERSION_DEV` for dev), or set it to `latest` to follow upstream.
+The Web Vault frontend is bundled with the Worker using [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/). The build workflows download a **pinned** [bw_web_builds](https://github.com/dani-garcia/bw_web_builds) release (default: `v2026.11.0`) and deploy it with the backend. This brings the redesigned Web Vault UI to the self-hosted web interface. You can override it via GitHub Actions Variables (`BW_WEB_VERSION` for prod, `BW_WEB_VERSION_DEV` for dev), or set it to `latest` to follow upstream.
+
+**Important:** This repository is the server and Web Vault host only. Bitwarden Desktop and browser extension are separate client applications; their UI is not delivered by this Worker. They share the upstream [`bitwarden/clients`](https://github.com/bitwarden/clients) codebase but must be installed/updated or built separately. The Worker cannot update their local UI bundles.
 
 **How it works:**
 - Static files (HTML, CSS, JS) are served directly by Cloudflare's edge network.
@@ -95,8 +98,7 @@ The frontend is bundled with the Worker using [Cloudflare Workers Static Assets]
 
 **UI overrides (optional):**
 - This project ships a small set of "lightweight self-host" UI tweaks in `public/css/`.
-- In CI/CD (and optionally locally), we apply them after extracting `bw_web_builds`:
-  - `mkdir -p public/web-vault/css/ && cp public/css/vaultwarden.css public/web-vault/css/`
+- The legacy `public/css/vaultwarden.css` is retained for optional manual use, but is no longer injected by default. This avoids stale selectors overriding the redesigned upstream UI. Review its selectors before applying it to a newer Web Vault build.
 
 > [!NOTE]
 > Migrating from separate frontend deployment? If you previously deployed the frontend separately to Cloudflare Pages, you can delete the `warden-frontend` Pages project and re-setup the router for the worker. The frontend is now bundled with the Worker and no longer requires a separate deployment.
