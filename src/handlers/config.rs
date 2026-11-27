@@ -59,7 +59,7 @@ pub async fn config(
           "identity": format!("{domain}/identity"),
           "notifications": format!("{domain}/notifications"),
           // Website favicon service used by Bitwarden clients for saved login URIs.
-          "icons": format!("{domain}/icons"),
+          "icons": "https://icons.bitwarden.net",
           "sso": format!(""),
           "cloudRegion": null,
         },
@@ -73,10 +73,6 @@ pub async fn config(
             "pm-19148-innovation-archive": true,
             "cxp-import-mobile": true,
             "cxp-export-mobile": true,
-            // Enables the Bitwarden Desktop Microsoft Store (AppX) build to
-            // register its Windows native Passkey/Credential Provider.
-            // Passkey operations remain client-side; this server only advertises
-            // the capability and stores/syncs the encrypted vault data.
             "windows-native-credential-sync": true,
         },
         // Not supported right now; clients use this to detect servers that require

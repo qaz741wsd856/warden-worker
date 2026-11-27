@@ -85,6 +85,9 @@ if [ ! -d public/web-vault ]; then
 fi
 # Drop source maps to satisfy Cloudflare's per-file static asset size limit.
 find public/web-vault -type f -name '*.map' -delete
+# Apply the lightweight UI override.
+mkdir -p public/web-vault/css/
+cp public/css/vaultwarden.css public/web-vault/css/
 # Keep the upstream Bitwarden UI unchanged. Legacy self-host CSS overrides
 # remain in public/css/vaultwarden.css for administrators who want to apply
 # them manually after reviewing selectors against this frontend release.
