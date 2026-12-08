@@ -4,6 +4,7 @@ use axum::{
     Json,
 };
 use glob_match::glob_match;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -271,6 +272,7 @@ pub async fn register(
         key: user_symmetric_key,
         private_key: payload.user_asymmetric_keys.encrypted_private_key,
         public_key: payload.user_asymmetric_keys.public_key,
+        key_id: None,
         kdf_type,
         kdf_iterations,
         kdf_memory,
@@ -955,6 +957,58 @@ pub async fn post_rotatekey(
     notifications::publish_user_logout((*env).clone(), claims.sub, now, Some(claims.device));
 
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserKeyIdData {
+    user_key_id: String,
+}
+
+/// POST /accounts/key-management/user-key-id - Save the client's user key ID.
+#[worker::send]
+pub async fn post_user_key_id(
+    claims: Claims,
+    State(env): State<Arc<Env>>,
+    Json(payload): Json<UserKeyIdData>,
+) -> Result<StatusCode, AppError> {
+    if payload.user_key_id.trim().is_empty() {
+        return Err(AppError::BadRequest("Missing user key ID".to_string()));
+    }
+
+    let db = db::get_db(&env)?;
+    let user_value: Option<Value> = db
+        .prepare("SELECT * FROM users WHERE id = ?1")
+        .bind(&[claims.sub.clone().into()])?
+        .first(None)
+        .await
+        .map_err(|_| AppError::Database)?;
+    let user_value = user_value.ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+    let user: User = serde_json::from_value(user_value).map_err(|_| AppError::Internal)?;
+
+    if let Some(existing_key_id) = user.key_id {
+        if existing_key_id != payload.user_key_id {
+            return Err(AppError::api_json(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                json!({"error": "User key ID is already set"}),
+            ));
+        }
+        return Ok(StatusCode::OK);
+    }
+
+    let now = db::now_string();
+    d1_query!(
+        &db,
+        "UPDATE users SET key_id = ?1, updated_at = ?2 WHERE id = ?3 AND key_id IS NULL",
+        payload.user_key_id,
+        now,
+        claims.sub
+    )
+    .map_err(|_| AppError::Database)?
+    .run()
+    .await?;
+
+    Ok(StatusCode::OK)
 }
 
 /// POST /accounts/kdf - Change KDF settings (PBKDF2 <-> Argon2id)

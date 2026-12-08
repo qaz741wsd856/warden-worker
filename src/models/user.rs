@@ -24,6 +24,8 @@ pub struct User {
     pub key: String,
     pub private_key: String,
     pub public_key: String,
+    /// Client-generated identifier for the user's encryption key.
+    pub key_id: Option<String>,
     pub kdf_type: i32,
     pub kdf_iterations: i32,
     pub kdf_memory: Option<i32>, // Argon2 memory parameter (15-1024 MB)

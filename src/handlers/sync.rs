@@ -48,6 +48,7 @@ pub async fn get_sync_data(
     let two_factor_enabled = two_factor_enabled(&db, &user_id).await?;
 
     let has_master_password = !user.master_password_hash.is_empty();
+    let user_key_id = user.key_id.clone();
     let equivalent_domains = user.equivalent_domains.clone();
     let excluded_globals = user.excluded_globals.clone();
     let master_password_unlock = if has_master_password {
@@ -94,7 +95,8 @@ pub async fn get_sync_data(
 
     // Build response JSON via string concatenation (ciphers already raw JSON)
     let user_decryption_json = serde_json::to_string(&json!({
-        "masterPasswordUnlock": master_password_unlock
+        "masterPasswordUnlock": master_password_unlock,
+        "userKeyId": user_key_id
     }))
     .map_err(|_| AppError::Internal)?;
 
