@@ -4,6 +4,7 @@ use axum::{
     Json,
 };
 use glob_match::glob_match;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Arc;
 use uuid::Uuid;
@@ -126,6 +127,20 @@ fn validate_rotation_metadata(
     }
 
     Ok(())
+}
+
+fn validate_user_key_id(key_id: &str) -> Result<(), AppError> {
+    if key_id.len() == 32
+        && key_id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Ok(());
+    }
+
+    Err(AppError::BadRequest(
+        "User key ID must be 32 lowercase hexadecimal characters".to_string(),
+    ))
 }
 
 #[worker::send]
@@ -271,6 +286,7 @@ pub async fn register(
         key: user_symmetric_key,
         private_key: payload.user_asymmetric_keys.encrypted_private_key,
         public_key: payload.user_asymmetric_keys.public_key,
+        key_id: None,
         kdf_type,
         kdf_iterations,
         kdf_memory,
@@ -685,6 +701,10 @@ pub async fn post_rotatekey(
     State(env): State<Arc<Env>>,
     Json(payload): Json<RotateKeyRequest>,
 ) -> Result<Json<Value>, AppError> {
+    if let Some(key_id) = payload.new_user_key_id.as_deref() {
+        validate_user_key_id(key_id)?;
+    }
+
     let db = db::get_db(&env)?;
     let user_id = &claims.sub;
     let batch_size = get_batch_size(&env);
@@ -931,14 +951,17 @@ pub async fn post_rotatekey(
         (None, None)
     };
 
-    // Update user record with new keys and password
+    // Replace the old key ID with the new key, clearing it if the client did not send one.
     d1_query!(
         &db,
-        "UPDATE users SET master_password_hash = ?1, password_salt = ?2, password_iterations = ?3, key = ?4, private_key = ?5, kdf_type = ?6, kdf_iterations = ?7, kdf_memory = ?8, kdf_parallelism = ?9, security_stamp = ?10, updated_at = ?11 WHERE id = ?12",
+        "UPDATE users SET master_password_hash = ?1, password_salt = ?2, password_iterations = ?3,
+         key = ?4, key_id = ?5, private_key = ?6, kdf_type = ?7, kdf_iterations = ?8,
+         kdf_memory = ?9, kdf_parallelism = ?10, security_stamp = ?11, updated_at = ?12 WHERE id = ?13",
         new_hashed_password,
         new_salt,
         password_iterations,
         unlock_data.master_key_encrypted_user_key,
+        payload.new_user_key_id,
         payload.account_keys.user_key_encrypted_account_private_key,
         unlock_data.kdf_type,
         unlock_data.kdf_iterations,
@@ -955,6 +978,45 @@ pub async fn post_rotatekey(
     notifications::publish_user_logout((*env).clone(), claims.sub, now, Some(claims.device));
 
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserKeyIdData {
+    user_key_id: String,
+}
+
+/// POST /accounts/key-management/user-key-id - Save the client's user key ID.
+#[worker::send]
+pub async fn post_user_key_id(
+    claims: Claims,
+    State(env): State<Arc<Env>>,
+    Json(payload): Json<UserKeyIdData>,
+) -> Result<StatusCode, AppError> {
+    validate_user_key_id(&payload.user_key_id)?;
+
+    let db = db::get_db(&env)?;
+    let now = db::now_string();
+    let updated_key_id = d1_query!(
+        &db,
+        "UPDATE users SET key_id = ?1, updated_at = ?2
+         WHERE id = ?3 AND (key_id IS NULL OR key_id = ?1) RETURNING key_id",
+        payload.user_key_id,
+        now,
+        claims.sub
+    )
+    .map_err(|_| AppError::Database)?
+    .first::<String>(Some("key_id"))
+    .await?;
+
+    if updated_key_id.as_deref() == Some(payload.user_key_id.as_str()) {
+        return Ok(StatusCode::OK);
+    }
+
+    Err(AppError::api_json(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error": "User key ID is already set"}),
+    ))
 }
 
 /// POST /accounts/kdf - Change KDF settings (PBKDF2 <-> Argon2id)

@@ -54,6 +54,10 @@ pub fn api_router(env: Env) -> Router {
             "/api/accounts/key-management/rotate-user-account-keys",
             post(accounts::post_rotatekey),
         )
+        .route(
+            "/api/accounts/key-management/user-key-id",
+            post(accounts::post_user_key_id),
+        )
         // Auth requests (login with device)
         .route(
             "/api/auth-requests",

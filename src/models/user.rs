@@ -24,6 +24,8 @@ pub struct User {
     pub key: String,
     pub private_key: String,
     pub public_key: String,
+    /// Client-generated identifier for the user's encryption key.
+    pub key_id: Option<String>,
     pub kdf_type: i32,
     pub kdf_iterations: i32,
     pub kdf_memory: Option<i32>, // Argon2 memory parameter (15-1024 MB)
@@ -344,6 +346,7 @@ pub struct RotateKeyRequest {
     pub account_keys: RotateAccountKeys,
     pub account_data: RotateAccountData,
     pub old_master_key_authentication_hash: String,
+    pub new_user_key_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
