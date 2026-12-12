@@ -129,6 +129,20 @@ fn validate_rotation_metadata(
     Ok(())
 }
 
+fn validate_user_key_id(key_id: &str) -> Result<(), AppError> {
+    if key_id.len() == 32
+        && key_id
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+    {
+        return Ok(());
+    }
+
+    Err(AppError::BadRequest(
+        "User key ID must be 32 lowercase hexadecimal characters".to_string(),
+    ))
+}
+
 #[worker::send]
 pub async fn prelogin(
     State(env): State<Arc<Env>>,
@@ -687,6 +701,10 @@ pub async fn post_rotatekey(
     State(env): State<Arc<Env>>,
     Json(payload): Json<RotateKeyRequest>,
 ) -> Result<Json<Value>, AppError> {
+    if let Some(key_id) = payload.new_user_key_id.as_deref() {
+        validate_user_key_id(key_id)?;
+    }
+
     let db = db::get_db(&env)?;
     let user_id = &claims.sub;
     let batch_size = get_batch_size(&env);
@@ -975,9 +993,7 @@ pub async fn post_user_key_id(
     State(env): State<Arc<Env>>,
     Json(payload): Json<UserKeyIdData>,
 ) -> Result<StatusCode, AppError> {
-    if payload.user_key_id.trim().is_empty() {
-        return Err(AppError::BadRequest("Missing user key ID".to_string()));
-    }
+    validate_user_key_id(&payload.user_key_id)?;
 
     let db = db::get_db(&env)?;
     let now = db::now_string();
