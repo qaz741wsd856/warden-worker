@@ -933,14 +933,17 @@ pub async fn post_rotatekey(
         (None, None)
     };
 
-    // Update user record with new keys and password
+    // Replace the old key ID with the new key, clearing it if the client did not send one.
     d1_query!(
         &db,
-        "UPDATE users SET master_password_hash = ?1, password_salt = ?2, password_iterations = ?3, key = ?4, private_key = ?5, kdf_type = ?6, kdf_iterations = ?7, kdf_memory = ?8, kdf_parallelism = ?9, security_stamp = ?10, updated_at = ?11 WHERE id = ?12",
+        "UPDATE users SET master_password_hash = ?1, password_salt = ?2, password_iterations = ?3,
+         key = ?4, key_id = ?5, private_key = ?6, kdf_type = ?7, kdf_iterations = ?8,
+         kdf_memory = ?9, kdf_parallelism = ?10, security_stamp = ?11, updated_at = ?12 WHERE id = ?13",
         new_hashed_password,
         new_salt,
         password_iterations,
         unlock_data.master_key_encrypted_user_key,
+        payload.new_user_key_id,
         payload.account_keys.user_key_encrypted_account_private_key,
         unlock_data.kdf_type,
         unlock_data.kdf_iterations,
@@ -977,38 +980,27 @@ pub async fn post_user_key_id(
     }
 
     let db = db::get_db(&env)?;
-    let user_value: Option<Value> = db
-        .prepare("SELECT * FROM users WHERE id = ?1")
-        .bind(&[claims.sub.clone().into()])?
-        .first(None)
-        .await
-        .map_err(|_| AppError::Database)?;
-    let user_value = user_value.ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
-    let user: User = serde_json::from_value(user_value).map_err(|_| AppError::Internal)?;
-
-    if let Some(existing_key_id) = user.key_id {
-        if existing_key_id != payload.user_key_id {
-            return Err(AppError::api_json(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                json!({"error": "User key ID is already set"}),
-            ));
-        }
-        return Ok(StatusCode::OK);
-    }
-
     let now = db::now_string();
-    d1_query!(
+    let updated_key_id = d1_query!(
         &db,
-        "UPDATE users SET key_id = ?1, updated_at = ?2 WHERE id = ?3 AND key_id IS NULL",
+        "UPDATE users SET key_id = ?1, updated_at = ?2
+         WHERE id = ?3 AND (key_id IS NULL OR key_id = ?1) RETURNING key_id",
         payload.user_key_id,
         now,
         claims.sub
     )
     .map_err(|_| AppError::Database)?
-    .run()
+    .first::<String>(Some("key_id"))
     .await?;
 
-    Ok(StatusCode::OK)
+    if updated_key_id.as_deref() == Some(payload.user_key_id.as_str()) {
+        return Ok(StatusCode::OK);
+    }
+
+    Err(AppError::api_json(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        json!({"error": "User key ID is already set"}),
+    ))
 }
 
 /// POST /accounts/kdf - Change KDF settings (PBKDF2 <-> Argon2id)

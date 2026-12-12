@@ -346,6 +346,7 @@ pub struct RotateKeyRequest {
     pub account_keys: RotateAccountKeys,
     pub account_data: RotateAccountData,
     pub old_master_key_authentication_hash: String,
+    pub new_user_key_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
