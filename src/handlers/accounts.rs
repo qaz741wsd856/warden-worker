@@ -1205,7 +1205,7 @@ async fn update_api_key(
 
     let verification = user.verify_master_password(&provided_hash).await?;
     if !verification.is_valid() {
-        return Err(AppError::Unauthorized("Invalid password".to_string()));
+        return Err(AppError::BadRequest("Invalid password".to_string()));
     }
 
     let existing_key = user.api_key.filter(|api_key| !api_key.is_empty());
