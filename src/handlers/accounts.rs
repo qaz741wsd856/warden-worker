@@ -1175,26 +1175,22 @@ pub async fn post_sstamp(
     Ok(Json(json!({})))
 }
 
-/// Views (and, when missing or when `rotate` is set, (re)generates) the personal API key.
-/// Both entry points require the master password, like the other sensitive account endpoints.
-///
-/// Opt-in: without API_KEY_ENABLED the endpoints answer 404, so no key is ever
-/// generated and the routes look like they do not exist. The check runs before the
-/// user lookup and before password verification so nothing is observable while off.
+#[derive(Deserialize)]
+struct StoredApiKey {
+    api_key: String,
+    updated_at: String,
+}
+
 async fn update_api_key(
     claims: Claims,
     env: Arc<Env>,
     payload: PasswordOrOtpData,
     rotate: bool,
 ) -> Result<Json<Value>, AppError> {
-    if !api_key_enabled(&env) {
-        return Err(AppError::NotFound("Not found".to_string()));
-    }
-
     let db = db::get_db(&env)?;
     let user_id = &claims.sub;
 
-    let mut user: User = db
+    let user: User = db
         .prepare("SELECT * FROM users WHERE id = ?1")
         .bind(&[user_id.clone().into()])?
         .first(None)
@@ -1212,40 +1208,43 @@ async fn update_api_key(
         return Err(AppError::Unauthorized("Invalid password".to_string()));
     }
 
-    // An empty stored key is treated as "no key" so it can never be used as a credential.
-    let has_api_key = user
-        .api_key
-        .as_deref()
-        .is_some_and(|api_key| !api_key.is_empty());
-
-    if rotate || !has_api_key {
-        let api_key = generate_api_key()?;
-        let now = db::now_string();
-
-        d1_query!(
+    let existing_key = user.api_key.filter(|api_key| !api_key.is_empty());
+    let (api_key, updated_at) = if !api_key_enabled(&env) {
+        (None, user.updated_at)
+    } else if !rotate && existing_key.is_some() {
+        (existing_key, user.updated_at)
+    } else {
+        let new_key = generate_api_key()?;
+        // Decide whether to keep the current key on the row being updated. Another first
+        // view may have saved a key since this request read the user.
+        let stored_key = d1_query!(
             &db,
-            "UPDATE users SET api_key = ?1, updated_at = ?2 WHERE id = ?3",
-            api_key,
-            now,
-            user_id
+            "UPDATE users
+             SET api_key = CASE WHEN ?4 OR NULLIF(api_key, '') IS NULL THEN ?1 ELSE api_key END,
+                 updated_at = CASE WHEN ?4 OR NULLIF(api_key, '') IS NULL THEN ?2 ELSE updated_at END
+             WHERE id = ?3
+             RETURNING api_key, updated_at",
+            new_key,
+            db::now_string(),
+            user_id,
+            i32::from(rotate),
         )
         .map_err(|_| AppError::Database)?
-        .run()
-        .await?;
-
-        user.api_key = Some(api_key);
-        user.updated_at = now;
-    }
+        .first::<StoredApiKey>(None)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+        (Some(stored_key.api_key), stored_key.updated_at)
+    };
 
     // Same lenient parsing as `revision_date`: a legacy row with an unexpected timestamp
     // format should not fail the whole request.
-    let revision_date = chrono::DateTime::parse_from_rfc3339(&user.updated_at)
+    let revision_date = chrono::DateTime::parse_from_rfc3339(&updated_at)
         .map(|dt| dt.with_timezone(&chrono::Utc))
         .unwrap_or_else(|_| chrono::Utc::now())
         .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
 
     Ok(Json(json!({
-        "apiKey": user.api_key,
+        "apiKey": api_key,
         "revisionDate": revision_date,
         "object": "apiKey",
     })))

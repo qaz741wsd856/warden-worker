@@ -40,6 +40,10 @@ use crate::{
     push,
 };
 
+mod response;
+
+use response::{LoginResponse, TokenResponse, MASTER_PASSWORD_POLICY};
+
 const PASSWORD_SCOPE: &str = "api offline_access";
 /// Scope used by the `client_credentials` (personal API key) grant.
 const API_KEY_SCOPE: &str = "api";
@@ -139,53 +143,6 @@ struct PasswordGrantAuthContext {
     device_request: DeviceAuthRequest,
     password_hash: Option<String>,
     needs_migration: bool,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct TokenResponse {
-    #[serde(rename = "access_token")]
-    access_token: String,
-    #[serde(rename = "expires_in")]
-    expires_in: i64,
-    #[serde(rename = "token_type")]
-    token_type: String,
-    // API key logins do not get a refresh token: clients repeat the `client_credentials` flow.
-    #[serde(rename = "refresh_token", skip_serializing_if = "Option::is_none")]
-    refresh_token: Option<String>,
-    #[serde(rename = "scope")]
-    scope: String,
-    #[serde(rename = "Key")]
-    key: String,
-    #[serde(rename = "PrivateKey")]
-    private_key: String,
-    #[serde(rename = "Kdf")]
-    kdf: i32,
-    #[serde(rename = "KdfIterations")]
-    kdf_iterations: i32,
-    #[serde(rename = "KdfMemory")]
-    kdf_memory: Option<i32>,
-    #[serde(rename = "KdfParallelism")]
-    kdf_parallelism: Option<i32>,
-    #[serde(rename = "ResetMasterPassword")]
-    reset_master_password: bool,
-    #[serde(rename = "ForcePasswordReset")]
-    force_password_reset: bool,
-    #[serde(rename = "UserDecryptionOptions")]
-    user_decryption_options: UserDecryptionOptions,
-    #[serde(rename = "AccountKeys")]
-    account_keys: serde_json::Value,
-    #[serde(rename = "TwoFactorToken", skip_serializing_if = "Option::is_none")]
-    two_factor_token: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "PascalCase")]
-pub struct UserDecryptionOptions {
-    pub has_master_password: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub master_password_unlock: Option<serde_json::Value>,
-    pub object: String,
 }
 
 /// `sub` of the signed refresh JWT. Only grants that issue refresh tokens appear here.
@@ -527,14 +484,13 @@ fn validate_remember_token(
     Ok(())
 }
 
-fn generate_tokens_and_response(
-    user: User,
+fn issue_tokens(
+    user: &User,
     device: &Device,
     client_id: &str,
-    env: &Arc<Env>,
-    two_factor_token: Option<String>,
+    env: &Env,
     auth_method: LoginAuthMethod,
-) -> Result<Json<TokenResponse>, AppError> {
+) -> Result<TokenResponse, AppError> {
     let now = Utc::now();
     let expires_in = Duration::hours(1);
     let time_options = jwt_time_options();
@@ -582,56 +538,12 @@ fn generate_tokens_and_response(
         None
     };
 
-    let has_master_password = !user.master_password_hash.is_empty();
-    let master_password_unlock = if has_master_password {
-        Some(serde_json::json!({
-            "Kdf": {
-                "KdfType": user.kdf_type,
-                "Iterations": user.kdf_iterations,
-                "Memory": user.kdf_memory,
-                "Parallelism": user.kdf_parallelism
-            },
-            // This field is named inconsistently and will be removed and replaced by the "wrapped" variant in the apps.
-            // https://github.com/bitwarden/android/blob/release/2025.12-rc41/network/src/main/kotlin/com/bitwarden/network/model/MasterPasswordUnlockDataJson.kt#L22-L26
-            "MasterKeyEncryptedUserKey": user.key,
-            "MasterKeyWrappedUserKey": user.key,
-            "Salt": user.email
-        }))
-    } else {
-        None
-    };
-
-    let account_keys = serde_json::json!({
-        "publicKeyEncryptionKeyPair": {
-            "wrappedPrivateKey": user.private_key,
-            "publicKey": user.public_key,
-            "Object": "publicKeyEncryptionKeyPair"
-        },
-        "Object": "privateKeys"
-    });
-
-    Ok(Json(TokenResponse {
+    Ok(TokenResponse::bearer(
         access_token,
-        expires_in: expires_in.num_seconds(),
-        token_type: "Bearer".to_string(),
+        expires_in.num_seconds(),
         refresh_token,
-        scope: auth_method.scope().to_string(),
-        key: user.key,
-        private_key: user.private_key,
-        kdf: user.kdf_type,
-        kdf_iterations: user.kdf_iterations,
-        kdf_memory: user.kdf_memory,
-        kdf_parallelism: user.kdf_parallelism,
-        force_password_reset: false,
-        reset_master_password: false,
-        user_decryption_options: UserDecryptionOptions {
-            has_master_password,
-            master_password_unlock,
-            object: "userDecryptionOptions".to_string(),
-        },
-        account_keys,
-        two_factor_token,
-    }))
+        auth_method.scope(),
+    ))
 }
 
 #[worker::send]
@@ -813,15 +725,19 @@ pub async fn token(
                 }
             }
 
-            generate_tokens_and_response(
-                user,
+            let tokens = issue_tokens(
+                &user,
                 &device,
                 &device_request.client_id,
                 &env,
-                two_factor_remember_token,
                 LoginAuthMethod::Password,
-            )
-            .map(IntoResponse::into_response)
+            )?;
+            Ok(Json(LoginResponse::password(
+                tokens,
+                &user,
+                two_factor_remember_token,
+            ))
+            .into_response())
         }
         "refresh_token" => {
             // When a refresh token is invalid or missing we need to respond with an HTTP BadRequest (400)
@@ -868,27 +784,10 @@ pub async fn token(
 
             let client_id = optional_field(payload.client_id.as_deref())
                 .unwrap_or_else(|| "undefined".to_string());
-            generate_tokens_and_response(
-                user,
-                &device,
-                &client_id,
-                &env,
-                None,
-                LoginAuthMethod::Password,
-            )
-            .map(IntoResponse::into_response)
+            let tokens = issue_tokens(&user, &device, &client_id, &env, LoginAuthMethod::Password)?;
+            Ok(Json(tokens).into_response())
         }
         "client_credentials" => {
-            // Personal API key login (`bw login --apikey`). Port of Vaultwarden's
-            // `user_api_key_login`; organization API keys are not supported by this fork.
-            //
-            // Opt-in: without API_KEY_ENABLED this answers exactly like the unknown-grant
-            // fallback below, before the rate limiters and before touching the database,
-            // so the grant is indistinguishable from one that was never implemented.
-            if !api_key_enabled(env.as_ref()) {
-                return Err(AppError::BadRequest("Unsupported grant_type".to_string()));
-            }
-
             let client_id = required_field(payload.client_id.as_deref(), "client_id")?;
 
             enforce_rate_limit(
@@ -928,13 +827,12 @@ pub async fn token(
                 }
             };
 
-            // Check the API key. Note that API key logins bypass 2FA (as upstream does).
-            // An empty stored key never authenticates.
-            let api_key_valid = user
-                .api_key
-                .as_deref()
-                .filter(|api_key| !api_key.is_empty())
-                .is_some_and(|api_key| ct_eq(api_key, &client_secret));
+            let api_key_valid = api_key_enabled(&env)
+                && user
+                    .api_key
+                    .as_deref()
+                    .filter(|api_key| !api_key.is_empty())
+                    .is_some_and(|api_key| ct_eq(api_key, &client_secret));
             if !api_key_valid {
                 return Err(AppError::Unauthorized(
                     "Incorrect client_secret".to_string(),
@@ -951,15 +849,14 @@ pub async fn token(
             .await?;
             device.touch(&db).await?;
 
-            generate_tokens_and_response(
-                user,
+            let tokens = issue_tokens(
+                &user,
                 &device,
                 &device_request.client_id,
                 &env,
-                None,
                 LoginAuthMethod::UserApiKey,
-            )
-            .map(IntoResponse::into_response)
+            )?;
+            Ok(Json(LoginResponse::api_key(tokens, &user)).into_response())
         }
         "send_access" => generate_send_access_token_response(env.as_ref(), &db, &headers, &payload)
             .await
@@ -975,9 +872,7 @@ fn json_err_twofactor(providers: &[i32]) -> Value {
         "error_description": "Two factor required.",
         "TwoFactorProviders": providers.iter().map(|p| p.to_string()).collect::<Vec<String>>(),
         "TwoFactorProviders2": {},
-        "MasterPasswordPolicy": {
-            "Object": "masterPasswordPolicy"
-        }
+        "MasterPasswordPolicy": MASTER_PASSWORD_POLICY
     });
 
     for provider in providers {

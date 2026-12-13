@@ -113,11 +113,7 @@ pub(crate) fn allow_totp_drift(env: &worker::Env) -> bool {
         .unwrap_or(true)
 }
 
-/// Whether personal API keys are enabled (view/rotate endpoints + the
-/// `client_credentials` grant). Controlled via API_KEY_ENABLED; opt-in.
-///
-/// Defaults to false: an API key is a long-lived credential that bypasses 2FA,
-/// so it only exists on a deployment when the operator asks for it.
+/// Whether accounts can view, rotate, and authenticate with personal API keys.
 pub(crate) fn api_key_enabled(env: &worker::Env) -> bool {
     env.var("API_KEY_ENABLED")
         .ok()

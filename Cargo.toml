@@ -46,6 +46,7 @@ pbkdf2 = "0.13"
 sha2 = "0.11"
 hex = "0.4"
 getrandom = { version = "0.4", features = ["wasm_js"] }
+rand = { version = "0.10", default-features = false, features = ["alloc", "std_rng", "sys_rng"] }
 constant_time_eq = "0.4"
 
 # Utilities
