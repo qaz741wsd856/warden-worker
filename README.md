@@ -18,6 +18,7 @@ Warden aims to solve this problem by leveraging the Cloudflare Workers ecosystem
 * **File Attachments:** Optional Cloudflare KV or R2 storage for attachments.
 * **Bitwarden Send:** Share encrypted text or files via a link.
 * **Device Management:** View and revoke active sessions.
+* **Personal API Key (opt-in):** View or rotate your key under **Settings > Security > Keys** and use it with `bw login --apikey`.
 * **Live Sync & Push Notifications:** Real-time vault updates via WebSocket and mobile push.
 * **TOTP Support:** Store and generate Time-based One-Time Passwords.
 * **Bitwarden Compatible:** Works with official Bitwarden clients.
@@ -238,6 +239,9 @@ Configure environment variables in `wrangler.toml` under `[vars]`, or set them v
   - Controls showing the registration button in the client UI (server behavior unchanged).
 * **`AUTHENTICATOR_DISABLE_TIME_DRIFT`** (Optional, Default: `false`): 
   - Set to `true` to disable ±1 time step drift for TOTP validation.
+* **`API_KEY_ENABLED`** (Optional, Default: `false`): 
+  - Set to `true` to enable personal API keys. While disabled, authenticated view and rotate requests with the correct master password return an empty key (`apiKey: null`), and login with a stored key is rejected. Stored keys are available again when re-enabled.
+  - Personal API keys are long-lived credentials stored in plaintext in D1 and its backups so users can view them again. A copy of the key and its client ID can be used to obtain access tokens without 2FA. Keep D1 backups private and rotate exposed keys.
 * **`ATTACHMENT_MAX_BYTES`** (Optional): 
   - Max size for individual attachment files. 
   - Example: `104857600` for 100MB.

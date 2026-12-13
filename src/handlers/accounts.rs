@@ -13,11 +13,12 @@ use worker::{D1PreparedStatement, Env};
 use crate::d1_query;
 
 use super::{
-    enforce_ip_rate_limit, get_batch_size, server_password_iterations, two_factor_enabled,
+    api_key_enabled, enforce_ip_rate_limit, get_batch_size, server_password_iterations,
+    two_factor_enabled,
 };
 use crate::{
     auth::Claims,
-    crypto::{generate_salt, hash_password_for_storage},
+    crypto::{generate_api_key, generate_salt, hash_password_for_storage},
     db,
     error::AppError,
     handlers::{attachments, sends},
@@ -295,6 +296,8 @@ pub async fn register(
         equivalent_domains: "[]".to_string(),
         excluded_globals: "[]".to_string(),
         totp_recover: None,
+        // Generated on demand from Settings > Security > Keys, not at registration.
+        api_key: None,
         created_at: now.clone(),
         updated_at: now,
     };
@@ -1170,4 +1173,99 @@ pub async fn post_sstamp(
     notifications::publish_user_logout((*env).clone(), claims.sub, now, None);
 
     Ok(Json(json!({})))
+}
+
+#[derive(Deserialize)]
+struct StoredApiKey {
+    api_key: String,
+    updated_at: String,
+}
+
+async fn update_api_key(
+    claims: Claims,
+    env: Arc<Env>,
+    payload: PasswordOrOtpData,
+    rotate: bool,
+) -> Result<Json<Value>, AppError> {
+    let db = db::get_db(&env)?;
+    let user_id = &claims.sub;
+
+    let user: User = db
+        .prepare("SELECT * FROM users WHERE id = ?1")
+        .bind(&[user_id.clone().into()])?
+        .first(None)
+        .await
+        .map_err(|_| AppError::Database)?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+
+    // Require master password hash (OTP not supported)
+    let provided_hash = payload
+        .master_password_hash
+        .ok_or_else(|| AppError::BadRequest("Missing master password hash".to_string()))?;
+
+    let verification = user.verify_master_password(&provided_hash).await?;
+    if !verification.is_valid() {
+        return Err(AppError::BadRequest("Invalid password".to_string()));
+    }
+
+    let existing_key = user.api_key.filter(|api_key| !api_key.is_empty());
+    let (api_key, updated_at) = if !api_key_enabled(&env) {
+        (None, user.updated_at)
+    } else if !rotate && existing_key.is_some() {
+        (existing_key, user.updated_at)
+    } else {
+        let new_key = generate_api_key()?;
+        // Decide whether to keep the current key on the row being updated. Another first
+        // view may have saved a key since this request read the user.
+        let stored_key = d1_query!(
+            &db,
+            "UPDATE users
+             SET api_key = CASE WHEN ?4 OR NULLIF(api_key, '') IS NULL THEN ?1 ELSE api_key END,
+                 updated_at = CASE WHEN ?4 OR NULLIF(api_key, '') IS NULL THEN ?2 ELSE updated_at END
+             WHERE id = ?3
+             RETURNING api_key, updated_at",
+            new_key,
+            db::now_string(),
+            user_id,
+            i32::from(rotate),
+        )
+        .map_err(|_| AppError::Database)?
+        .first::<StoredApiKey>(None)
+        .await?
+        .ok_or_else(|| AppError::NotFound("User not found".to_string()))?;
+        (Some(stored_key.api_key), stored_key.updated_at)
+    };
+
+    // Same lenient parsing as `revision_date`: a legacy row with an unexpected timestamp
+    // format should not fail the whole request.
+    let revision_date = chrono::DateTime::parse_from_rfc3339(&updated_at)
+        .map(|dt| dt.with_timezone(&chrono::Utc))
+        .unwrap_or_else(|_| chrono::Utc::now())
+        .to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+
+    Ok(Json(json!({
+        "apiKey": api_key,
+        "revisionDate": revision_date,
+        "object": "apiKey",
+    })))
+}
+
+/// POST /api/accounts/api-key - Returns the personal API key, generating it on first view
+#[worker::send]
+pub async fn api_key(
+    claims: Claims,
+    State(env): State<Arc<Env>>,
+    Json(payload): Json<PasswordOrOtpData>,
+) -> Result<Json<Value>, AppError> {
+    update_api_key(claims, env, payload, false).await
+}
+
+/// POST /api/accounts/rotate-api-key - Replaces the personal API key with a fresh one
+#[worker::send]
+pub async fn rotate_api_key(
+    claims: Claims,
+    State(env): State<Arc<Env>>,
+    Json(payload): Json<PasswordOrOtpData>,
+) -> Result<Json<Value>, AppError> {
+    update_api_key(claims, env, payload, true).await
 }

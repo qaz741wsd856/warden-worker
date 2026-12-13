@@ -38,8 +38,69 @@ pub struct User {
     #[serde(default = "default_json_array_string")]
     pub excluded_globals: String,
     pub totp_recover: Option<String>, // Recovery code for 2FA
+    /// Personal API key for the `client_credentials` grant (`bw login --apikey`).
+    ///
+    /// Rows loaded before migration `0015` is applied have no `api_key` column.
+    /// `skip_serializing` keeps this credential out of struct-level serialization.
+    #[serde(default, skip_serializing)]
+    pub api_key: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct UserDecryption<'a> {
+    master_password_unlock: Option<MasterPasswordUnlock<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_key_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MasterPasswordUnlock<'a> {
+    kdf: UnlockKdf,
+    // Both names are used by Bitwarden clients.
+    master_key_encrypted_user_key: &'a str,
+    master_key_wrapped_user_key: &'a str,
+    salt: &'a str,
+    contained_key_id: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UnlockKdf {
+    kdf_type: i32,
+    iterations: i32,
+    memory: Option<i32>,
+    parallelism: Option<i32>,
+}
+
+impl<'a> UserDecryption<'a> {
+    pub(crate) fn for_user(user: &'a User) -> Self {
+        let user_key_id = user.key_id.as_deref();
+        let master_password_unlock =
+            (!user.master_password_hash.is_empty()).then_some(MasterPasswordUnlock {
+                kdf: UnlockKdf {
+                    kdf_type: user.kdf_type,
+                    iterations: user.kdf_iterations,
+                    memory: user.kdf_memory,
+                    parallelism: user.kdf_parallelism,
+                },
+                master_key_encrypted_user_key: &user.key,
+                master_key_wrapped_user_key: &user.key,
+                salt: &user.email,
+                contained_key_id: user_key_id,
+            });
+        Self {
+            master_password_unlock,
+            user_key_id,
+        }
+    }
+
+    pub(crate) fn has_master_password(&self) -> bool {
+        self.master_password_unlock.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

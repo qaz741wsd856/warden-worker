@@ -2,6 +2,11 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use constant_time_eq::constant_time_eq;
 use js_sys::Uint8Array;
 use pbkdf2::pbkdf2_hmac;
+use rand::{
+    distr::{Alphanumeric, SampleString},
+    rngs::{StdRng, SysRng},
+    SeedableRng,
+};
 use sha2::Sha256;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -316,7 +321,26 @@ pub fn generate_recovery_code() -> Result<String, AppError> {
     Ok(base32_encode(&bytes.to_vec()))
 }
 
+/// Generates a 30-character alphanumeric personal API key, matching Vaultwarden's format.
+pub fn generate_api_key() -> Result<String, AppError> {
+    let mut rng = StdRng::try_from_rng(&mut SysRng)
+        .map_err(|error| AppError::Crypto(format!("Failed to seed API key generator: {error}")))?;
+    Ok(Alphanumeric.sample_string(&mut rng, 30))
+}
+
 /// Constant-time string comparison wrapper.
 pub fn ct_eq(a: &str, b: &str) -> bool {
     constant_time_eq(a.as_bytes(), b.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::generate_api_key;
+
+    #[test]
+    fn api_key_is_30_ascii_alphanumeric_characters() {
+        let key = generate_api_key().unwrap();
+        assert_eq!(key.len(), 30);
+        assert!(key.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+    }
 }
