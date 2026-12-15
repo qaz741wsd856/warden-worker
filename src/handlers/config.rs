@@ -58,6 +58,8 @@ pub async fn config(
           "api": format!("{domain}/api"),
           "identity": format!("{domain}/identity"),
           "notifications": format!("{domain}/notifications"),
+          // Website favicon service used by Bitwarden clients for saved login URIs.
+          "icons": "https://icons.bitwarden.net",
           "sso": format!(""),
           "cloudRegion": null,
         },
@@ -71,6 +73,7 @@ pub async fn config(
             "pm-19148-innovation-archive": true,
             "cxp-import-mobile": true,
             "cxp-export-mobile": true,
+            "windows-native-credential-sync": true,
         },
         // Not supported right now; clients use this to detect servers that require
         // additional work to establish a connection.
